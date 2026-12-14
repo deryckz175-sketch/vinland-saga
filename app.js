@@ -4,7 +4,7 @@ import { ZOOM_MAXIMO, estiloFoto, circuloDoAjuste, ajusteDoCirculo, moverCirculo
 import {
   somaBlocos, repsDaSerie, novaSerie, serieAnterior, cargaDeTopo, backoff, modosDaFicha,
   temBlocos, mudarTipo, lerNumero, virgula, textoDoTreino,
-  partesDoCluster, blocosDoCluster, umRM, melhorSerie, textoDaSerie, seriesEmLinha,
+  partesDoCluster, blocosDoCluster, umRM, melhorSerie, textoDaSerie, seriesEmLinha, diasSoResenha,
 } from './treino.js';
 import { itensComidos, montarDia, comQuantidade, adaptarDia } from './dieta.js';
 import { PERIODOS, recortePeso, variacaoPeso, geometriaPeso, pontoMaisPerto } from './peso.js';
@@ -18,6 +18,7 @@ const REFEICOES_PADRAO = ['Café da manhã', 'Almoço', 'Lanche', 'Jantar'];
 let perfil = { id: 'eu', nome: '', peso: null, altura: null, foto: null };
 let fichas = [];
 let diasTreino = new Set();
+let diasResenha = new Set(); // dias treinados só com resenha: amarelos na grade
 let diaHoje = { data: CHAVE_HOJE, refeicoes: [], agua: 0 };
 let diaDieta = diaHoje; // o dia aberto na aba Dieta: hoje, ou um passado que ele voltou para corrigir
 let sessao = null;
@@ -51,6 +52,7 @@ async function carregar() {
     db.perfil(), db.todos(db.LOJAS.fichas), db.diasComTreino(), db.dia(CHAVE_HOJE),
     db.recordes(), db.todos(db.LOJAS.salvas), db.diasComDieta(), db.historico(),
   ]);
+  diasResenha = diasSoResenha(sessoes);
   // As quatro refeições do dia já vêm postas; o usuário acrescenta outras se quiser.
   if (!diaHoje.refeicoes.length) diaHoje.refeicoes = REFEICOES_PADRAO.map((nome) => ({ nome, itens: [] }));
   diaDieta = diaHoje;
@@ -176,6 +178,23 @@ function renderTreino() {
     const todas = sessao.exercicios.flatMap((e) => e.series);
     const feitas = todas.filter((s) => s.feita).length;
     const editando = !!sessao.editando;
+    if (sessao.resenha && !editando) {
+      el.innerHTML = `
+      <header class="topo fixo">
+        <div class="linha-crono">
+          <div class="cronometro" id="cronometro">${relogio()}</div>
+          <h1>Resenha</h1>
+        </div>
+        <div class="data">Só o tempo conta</div>
+      </header>
+      <div class="card"><div class="vazio">Reps e pesos ficam de fora. Quando acabar, finalize: grava o tempo e o dia conta como treinado.</div></div>
+      <button class="botao" id="finalizarResenha">Finalizar resenha</button>
+      <button class="botao fraco" id="voltarContar">Voltar a contar reps e peso</button>
+      <button class="botao fraco" id="cancelar">Cancelar</button>`;
+      el.classList.remove('com-acao');
+      agendarGuardar();
+      return;
+    }
     el.innerHTML = `
       <header class="topo fixo ${editando ? 'editando' : ''}">
         <div class="linha-crono">
@@ -195,6 +214,7 @@ function renderTreino() {
            <button class="botao fraco" id="apagarSessao" data-sessao-id="${sessao.editando}">Apagar treino</button>`
         : `${sessao.exercicios.length ? `<button class="botao" id="finalizar">Finalizar treino</button>
              <button class="botao fraco" id="exportarTreino">Exportar em texto</button>` : ''}
+           <button class="botao fraco" id="resenha">Resenha</button>
            <button class="botao fraco" id="cancelar">Cancelar</button>`}
       <div class="acao-fixa"><button class="botao ${sessao.exercicios.length ? 'fraco' : ''}" id="addExercicio">Adicionar exercício</button></div>`;
     el.classList.add('com-acao');
@@ -229,6 +249,7 @@ function renderTreino() {
 /** O que cada treino foi, numa linha só. */
 function resumoSessao(s) {
   if (s.tipo === 'cardio') return `${s.minutos} min`;
+  if (s.tipo === 'resenha') return `${s.minutos} min · só o tempo`;
   const ex = (s.exercicios || []).length;
   const se = (s.exercicios || []).reduce((t, e) => t + (e.series || []).length, 0);
   return `${ex} exercício${ex === 1 ? '' : 's'} · ${se} série${se === 1 ? '' : 's'}`;
@@ -242,6 +263,7 @@ function editarSessao(id) {
   const s = sessoes.find((x) => x.id === id);
   if (!s) return;
   if (s.tipo === 'cardio') return folhaCardio(s);
+  if (s.tipo === 'resenha') return folhaResenha(s);
   sessao = {
     editando: s.id, fichaId: s.fichaId || null, nome: s.nome, data: s.data,
     inicio: Date.now(),
@@ -393,6 +415,8 @@ function folhaVerSessao(id) {
   if (!x) return;
   const corpo = x.tipo === 'cardio'
     ? `<div class="card"><div>${esc(x.atividade || x.nome)}</div><div class="sub">${x.minutos} min</div></div>`
+    : x.tipo === 'resenha'
+    ? `<div class="card"><div class="vazio">Resenha: só o tempo foi gravado, sem reps nem peso.</div></div>`
     : (x.exercicios || []).map((e) => {
       const corporal = ehCorporal(e.nome);
       return `<div class="card">
@@ -656,6 +680,7 @@ async function recarregarTreinos() {
   [sessoes, diasTreino, recordes] = await Promise.all([
     db.historico(), db.diasComTreino(), db.recordes(),
   ]);
+  diasResenha = diasSoResenha(sessoes);
 }
 
 /** Regrava um treino já existente, mantendo a data e o tempo originais. */
@@ -694,6 +719,44 @@ async function finalizarSessao(salvarNaFicha, nomeNovaFicha) {
   await recarregarTreinos();
   fecharFolha();
   setTela('perfil');
+}
+
+/**
+ * Resenha: ele treinou sem contar reps nem peso. Grava só o tempo; o dia conta
+ * como treinado e fica amarelo na grade. O que estava marcado na sessão fica de fora.
+ */
+async function finalizarResenha() {
+  await db.gravar(db.LOJAS.sessoes, {
+    data: CHAVE_HOJE, tipo: 'resenha', nome: 'Resenha',
+    exercicios: [], minutos: minutosDaSessao(), em: new Date().toISOString(),
+  });
+  clearInterval(tique);
+  sessao = null;
+  tirarNotificacao();
+  await guardarSessao();
+  await recarregarTreinos();
+  fecharFolha();
+  setTela('perfil');
+}
+
+/** Corrigir o tempo de uma resenha gravada, ou apagá-la. */
+function folhaResenha(s) {
+  abrirFolha(`<h3>Editar resenha</h3>
+    <div class="sub" style="margin:-8px 0 14px">${dataLonga(s.data, ANO)}</div>
+    <label class="rot" for="rMin">Tempo (minutos)</label>
+    <input class="busca" id="rMin" type="number" inputmode="numeric" value="${s.minutos}">
+    <button class="botao" id="salvarResenha" data-edita="${s.id}">Salvar</button>
+    <button class="botao fraco" id="apagarSessao" data-sessao-id="${s.id}">Apagar treino</button>`);
+}
+
+async function salvarResenha(id) {
+  const minutos = Number($('#rMin').value) || 0;
+  const antiga = sessoes.find((x) => x.id === id);
+  if (!antiga || minutos <= 0) return;
+  await db.gravar(db.LOJAS.sessoes, { ...antiga, minutos });
+  await recarregarTreinos();
+  fecharFolha();
+  setTela('treino');
 }
 
 /** Com uma sessão, a mesma folha edita o cardio que já foi gravado. */
@@ -1055,6 +1118,12 @@ function folhaPeso(data = null) {
   campo.focus(); campo.select();
 }
 
+/** Na dieta, a aderência ao plano; no treino, amarelo quando o dia foi só resenha. */
+function corDaGrade(k) {
+  if (gradeDe === 'dieta') return corDoDia(diasDieta[k]);
+  return diasResenha.has(k) ? 'amarelo' : '';
+}
+
 function contaMes(mes) {
   const pre = `${ANO}-${String(mes + 1).padStart(2, '0')}`;
   return [...diasDaGrade()].filter((k) => k.startsWith(pre)).length;
@@ -1067,7 +1136,7 @@ function mesMini(mes) {
   let q = '<span class="d off"></span>'.repeat(vazios);
   for (let d = 1; d <= total; d++) {
     const k = `${ANO}-${String(mes + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    const cor = gradeDe === 'dieta' ? corDoDia(diasDieta[k]) : '';
+    const cor = corDaGrade(k);
     q += `<span class="${['d', dias.has(k) ? 'on' : '', cor, k === CHAVE_HOJE ? 'hoje' : ''].filter(Boolean).join(' ')}"></span>`;
   }
   return `<button class="mes ${mes === HOJE.getMonth() ? 'atual' : ''} ${futuro ? 'futuro' : ''}" data-mes="${mes}">
@@ -1088,7 +1157,7 @@ function renderMesAmpliado() {
   let cel = '<button class="espaco"></button>'.repeat(vazios);
   for (let d = 1; d <= total; d++) {
     const k = `${ANO}-${String(mes + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    const cor = gradeDe === 'dieta' ? corDoDia(diasDieta[k]) : '';
+    const cor = corDaGrade(k);
     const cls = [dias.has(k) ? 'on' : '', cor, k === CHAVE_HOJE ? 'hoje' : '', k === diaSelecionado ? 'sel' : ''].filter(Boolean).join(' ');
     cel += `<button class="${cls}" data-dia="${k}">${d}</button>`;
   }
@@ -1112,7 +1181,7 @@ async function mostrarDia(k) {
   alvo.innerHTML = `<h2>${dataLonga(k, ANO)}</h2>
     ${sessoes.length
       ? sessoes.map((s) => `<div class="linha-item"><div><div>${esc(s.nome)}</div>
-          <div class="sub">${s.tipo === 'cardio' ? s.minutos + ' min' : s.exercicios.length + ' exercício' + (s.exercicios.length === 1 ? '' : 's')}</div></div>
+          <div class="sub">${s.tipo === 'cardio' ? s.minutos + ' min' : s.tipo === 'resenha' ? s.minutos + ' min · resenha' : s.exercicios.length + ' exercício' + (s.exercicios.length === 1 ? '' : 's')}</div></div>
           <div class="destaque">✓</div></div>`).join('')
       : '<div class="linha-item"><div class="sub">Sem treino.</div></div>'}
     ${m.kcal
@@ -1353,7 +1422,7 @@ function renderAviso() {
   const mostra = Boolean(sessao) && !sessao.editando && telaAtual !== 'treino';
   el.hidden = !mostra;
   document.body.classList.toggle('com-aviso', mostra);
-  if (mostra) el.innerHTML = `<span class="ponto"></span><span class="nome">${esc(sessao.nome)}</span><span class="relogio">${relogio()}</span>`;
+  if (mostra) el.innerHTML = `<span class="ponto"></span><span class="nome">${sessao.resenha ? 'Resenha' : esc(sessao.nome)}</span><span class="relogio">${relogio()}</span>`;
 }
 
 function renderTudo() {
@@ -1405,6 +1474,16 @@ document.addEventListener('click', async (ev) => {
     return renderTreino();
   }
   if (achar('#finalizar')) return pedirFinalizar();
+  if (achar('#resenha')) {
+    return abrirFolha(`<h3>Virar resenha?</h3>
+      <div class="sub" style="margin-bottom:16px">Para de contar reps e peso. O relógio segue, e no fim grava só o tempo: o dia conta como treinado e fica amarelo no calendário.</div>
+      <button class="botao" id="entrarResenha">Resenha</button>
+      <button class="botao fraco" id="fecharAviso">Continuar contando</button>`);
+  }
+  if (achar('#entrarResenha')) { sessao.resenha = true; fecharFolha(); renderTreino(); return guardarSessao(); }
+  if (achar('#voltarContar')) { delete sessao.resenha; renderTreino(); return guardarSessao(); }
+  if (achar('#finalizarResenha')) return finalizarResenha();
+  if ((el = achar('#salvarResenha'))) return salvarResenha(Number(el.dataset.edita));
   if (achar('#exportarTreino')) return folhaExportar();
   if ((el = achar('#copiarTreino'))) {
     try {

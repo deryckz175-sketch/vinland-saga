@@ -4,7 +4,7 @@ import { chaveDia, diasDoMes, somaMacros, dataLonga, somaDias, MESES } from './d
 import {
   somaBlocos, repsDaSerie, novaSerie, cargaDeTopo, backoff, modosDaFicha,
   temBlocos, mudarTipo, lerNumero, virgula, textoDoTreino,
-  partesDoCluster, blocosDoCluster, umRM, melhorSerie, serieAnterior, seriesEmLinha,
+  partesDoCluster, blocosDoCluster, umRM, melhorSerie, serieAnterior, seriesEmLinha, diasSoResenha,
 } from './treino.js';
 import { itensComidos, refeicoesDoPlano, comQuantidade, montarDia, adaptarRefeicao, adaptarDia } from './dieta.js';
 import { ZOOM_MAXIMO, estiloFoto, circuloDoAjuste, ajusteDoCirculo, moverCirculo, tamanhoCirculo } from './foto.js';
@@ -373,5 +373,14 @@ assert.ok(um.marcas[um.marcas.length - 1].kg - um.marcas[0].kg >= 2);
 assert.equal(geometriaPeso([], { largura: 300, altura: 170 }), null);
 assert.equal(pontoMaisPerto(geo.pontos, 299).data, '2026-11-15');
 assert.equal(pontoMaisPerto(geo.pontos, 0).data, '2026-05-01');
+
+// Resenha: dia treinado, amarelo na grade, a menos que tenha treino contado no mesmo dia.
+assert.deepEqual([...diasSoResenha([
+  { data: '2026-12-01', tipo: 'resenha' },
+  { data: '2026-12-02', tipo: 'resenha' }, { data: '2026-12-02', tipo: 'musculacao' },
+  { data: '2026-12-03', tipo: 'cardio' },
+  { data: '2026-12-04', tipo: 'resenha' }, { data: '2026-12-04', tipo: 'resenha' },
+])].sort(), ['2026-12-01', '2026-12-04']);
+assert.equal(diasSoResenha([]).size, 0);
 
 console.log('ok: todas as checagens passaram');

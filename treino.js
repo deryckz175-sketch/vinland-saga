@@ -166,3 +166,15 @@ export function seriesEmLinha(ex, corporal = false) {
 export function textoDoTreino(exercicios, ehCorporal = () => false) {
   return exercicios.map((ex) => linhaDoExercicio(ex, ehCorporal(ex.nome))).filter(Boolean).join('\n');
 }
+
+/**
+ * Dias em que só houve resenha: treinou, mas sem contar reps nem peso.
+ * Na grade ficam amarelos; um treino de verdade no mesmo dia ganha a cor normal.
+ */
+export function diasSoResenha(sessoes) {
+  const resenha = new Set();
+  const contado = new Set();
+  for (const s of sessoes) (s.tipo === 'resenha' ? resenha : contado).add(s.data);
+  for (const d of contado) resenha.delete(d);
+  return resenha;
+}
